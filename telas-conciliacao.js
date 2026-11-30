@@ -9,7 +9,7 @@ import { api } from './api.js';
 import { app } from './app.js';
 import {
   h, limpar, reais, data, hojeIso, toast, dialogo, comBotao, campoValor, opcoes,
-  exportarPlanilha, reaisPlanilha, lerPlanilha, lerTextoPdf, fixarFiltros,
+  exportarPlanilha, reaisPlanilha, lerPlanilha, lerTextoPdf, fixarFiltros, pedirMotivo,
 } from './ui.js';
 import { opcoesCategorias } from './telas-contas.js';
 import { lerOfx, lerExtratoExcel, lerSoftUp, menosUmMes, lerHolerites, vencimentoDoHolerite, comparavel } from './leitores.js';
@@ -95,7 +95,7 @@ async function telaExtratos({ subtitulo }) {
     infoSel.textContent = sel.length + (sel.length === 1 ? ' selecionado · ' : ' selecionados · ') + reais(sel.reduce((x, m) => x + m.valorCentavos, 0));
     barraSel.hidden = !sel.length;
   };
-  const excluivel = (m) => fin && !m.contas.length && m.situacao !== 'DUPLICADO' && m.situacao !== 'EXCLUIDO';
+  const excluivel = (m) => fin && m.situacao !== 'DUPLICADO' && m.situacao !== 'EXCLUIDO';
   const excluirSelecionados = async () => {
     const ids = [...marcados];
     const escolha = await dialogo((fechar) => {
@@ -108,7 +108,7 @@ async function telaExtratos({ subtitulo }) {
             h('span', null, h('b', null, 'Já foi lançado à mão'), h('div', { class: 'secundario pequeno' }, 'Sai das pendências e não lança nada. Continua no saldo do banco (o lançamento manual é o que vale nos relatórios).'))),
           h('label', { class: 'check' }, h('input', { type: 'radio', name: 'tipo-exc', onchange: () => { tipo = 'EXCLUIDO'; } }),
             h('span', null, h('b', null, 'Importado errado'), h('div', { class: 'secundario pequeno' }, 'Extrato de outra conta ou linha que não aconteceu: sai também do saldo.')))),
-        h('p', { class: 'secundario pequeno' }, 'Se o mesmo extrato for importado de novo, estas linhas não voltam. Dá para restaurar depois (filtro Situação).'),
+        h('p', { class: 'secundario pequeno' }, 'O que estas linhas já tinham feito é desfeito: conta lançada pelo extrato é excluída, baixa de conta volta atrás, receita é cancelada. Se o mesmo extrato for importado de novo nesta conta, as linhas não voltam. Dá para restaurar depois (filtro Situação).'),
         h('label', { class: 'campo' }, 'Motivo', motivo), erro,
         h('div', { class: 'acoes fim' }, h('button', { onclick: () => fechar(null) }, 'Voltar'),
           h('button', { class: 'primario perigo', onclick: () => {
@@ -174,7 +174,7 @@ async function telaExtratos({ subtitulo }) {
   const exportar = h('button', { onclick: () => exportarPlanilha('extrato-' + hojeIso(), ['Data', 'Empresa', 'Conta', 'Histórico', 'Nome', 'CPF/CNPJ', 'Valor (R$)', 'Situação', 'Classificação', 'Categoria', 'Contas'],
     itens.map((m) => [data(m.data), app.nomeEmpresa(m.empresaId), contaNome(m.contaBancariaId), m.historico, m.contraparte, m.documento, reaisPlanilha(m.valorCentavos),
       SITUACAO[m.situacao].nome, CLASSIFICACAO[m.classificacao] || '', nomeCategoria(m.categoriaId), m.contas.map((c) => c.rotulo).join(', ')])) }, 'Exportar (Excel ou PDF)');
-  const regras = fin ? h('button', { onclick: () => telaRegras() }, 'Regras automáticas') : null;
+  const regras = fin ? [h('button', { onclick: () => telaRegras() }, 'Regras automáticas'), h('button', { onclick: () => telaImportacoes(carregar) }, 'Importações')] : null;
   await carregar();
   return [
     fin ? blocoImportarExtrato(carregar) : null,
@@ -189,7 +189,16 @@ async function telaExtratos({ subtitulo }) {
   ];
 }
 
-const podeMudar = (m) => m.situacao === 'PENDENTE' || (!m.contas.length && ['LANCADO', 'TRANSFERENCIA', 'IGNORADO'].includes(m.situacao));
+const podeMudar = (m) => m.situacao !== 'DUPLICADO' && m.situacao !== 'EXCLUIDO';
+
+/** O que acontece com o que este movimento já fez, se ele for reclassificado ou excluído. */
+function avisoDesfazer(m) {
+  if (!m.contas.length) return null;
+  const doExtrato = m.situacao === 'LANCADO';
+  return h('p', { class: 'mensagem aviso' }, doExtrato
+    ? 'A conta ' + m.contas.map((c) => c.rotulo).join(', ') + ' foi lançada por este movimento: ao mudar ou excluir, ela é excluída (fica no histórico).'
+    : 'Este movimento deu baixa em ' + m.contas.map((c) => c.rotulo + ' ' + c.fornecedorNome).join(', ') + ': ao mudar ou excluir, a baixa é desfeita e a conta volta para onde estava (aprovada / aguardando).');
+}
 
 function detalheMovimento(m) {
   const partes = [];
@@ -239,9 +248,18 @@ async function lerTextoOfx(arq) {
 }
 
 function mostrarPrevia(nomeArquivo, lido, area, depois) {
-  const doFinal = app.cad.contasBancarias.filter((c) => c.ativo && String(c.contaFinal).padStart(4, '0') === lido.contaFinal);
-  const conta = h('select', null, opcoes(app.cad.contasBancarias.filter((c) => c.ativo).map((c) => [c.id, app.nomeEmpresa(c.empresaId) + ' · ' + c.apelido + ' · final ' + c.contaFinal]),
+  // Extrato só entra em conta de banco: aplicação, caixa e PF não têm extrato próprio.
+  const deBanco = app.cad.contasBancarias.filter((c) => c.ativo && (c.tipo || 'BANCO') === 'BANCO');
+  const doFinal = deBanco.filter((c) => String(c.contaFinal).padStart(4, '0') === lido.contaFinal);
+  const conta = h('select', null, opcoes(deBanco.map((c) => [c.id, app.nomeEmpresa(c.empresaId) + ' · ' + c.apelido + ' · final ' + c.contaFinal]),
     doFinal.length === 1 ? doFinal[0].id : '', 'Escolha a conta'));
+  const avisoConta = h('p', { class: 'mensagem aviso', hidden: true });
+  const conferirConta = () => {
+    const cb = app.contaBancaria(conta.value);
+    avisoConta.hidden = !(cb && lido.contaFinal && String(cb.contaFinal).padStart(4, '0') !== lido.contaFinal);
+    avisoConta.textContent = '⚠️ O arquivo é da conta final ' + lido.contaFinal + ', mas a conta escolhida termina em ' + (cb ? cb.contaFinal : '') + '. Confira se é a conta certa antes de importar.';
+  };
+  conta.addEventListener('change', conferirConta);
   const entradas = lido.movimentos.filter((m) => m.valorCentavos > 0).reduce((s, m) => s + m.valorCentavos, 0);
   const saidas = lido.movimentos.filter((m) => m.valorCentavos < 0).reduce((s, m) => s - m.valorCentavos, 0);
   const futuros = lido.movimentos.filter((m) => m.data > hojeIso()).length;
@@ -291,17 +309,49 @@ function mostrarPrevia(nomeArquivo, lido, area, depois) {
   limpar(area, h('div', { class: 'acao-aberta bloco' },
     h('p', null, h('b', null, lido.movimentos.length + ' movimentos'), (lido.periodoDe ? ' de ' + data(lido.periodoDe) + ' a ' + data(lido.periodoAte) : ''),
       ' · entradas ' + reais(entradas) + ' · saídas ' + reais(saidas), lido.banco ? ' · ' + lido.banco : ''),
-    doFinal.length !== 1 ? h('p', { class: 'mensagem aviso' }, lido.contaFinal ? 'Não achei conta cadastrada com final ' + lido.contaFinal + '. Escolha abaixo (ou cadastre a conta em Empresas e contas bancárias).' : 'O arquivo não traz o número da conta: escolha abaixo.') : null,
+    lido.contaFinal ? h('p', null, 'Conta do arquivo: ', h('b', null, 'final ' + lido.contaFinal), doFinal.length === 1 ? ' → ' + app.nomeEmpresa(doFinal[0].empresaId) + ' · ' + doFinal[0].apelido : '') : null,
+    doFinal.length !== 1 ? h('p', { class: 'mensagem aviso' }, !lido.contaFinal ? 'O arquivo não traz o número da conta: escolha abaixo com cuidado.'
+      : doFinal.length > 1 ? 'Há mais de uma conta cadastrada com final ' + lido.contaFinal + ' (' + doFinal.map((c) => app.nomeEmpresa(c.empresaId) + ' · ' + c.apelido).join(', ') + '). Escolha abaixo.'
+        : 'Não achei conta de banco cadastrada com final ' + lido.contaFinal + '. Escolha abaixo (ou cadastre a conta em Empresas e contas bancárias).') : null,
     futuros ? h('p', { class: 'secundario pequeno' }, futuros + ' lançamento(s) com data futura (agendados) ficam de fora: importe de novo depois que acontecerem.') : null,
     deHoje.length ? h('div', { class: 'mensagem aviso' }, h('b', null, 'O arquivo traz ' + deHoje.length + ' movimento(s) de hoje. '),
       'Lançamentos do dia ainda podem mudar de descrição no banco e entrar duplicados depois. O mais seguro é importar só até ontem.',
       h('label', { class: 'check', style: { marginTop: '6px' } }, soAteOntem, 'Importar só até ontem (' + data(ontemIso()) + ')')) : null,
     lido.saldoBanco ? h('p', { class: 'secundario pequeno' }, 'Saldo informado pelo banco no arquivo: ' + reais(lido.saldoBanco.valorCentavos) + ' em ' + data(lido.saldoBanco.data) + '. Depois de importar, o sistema compara com o saldo dele.') : null,
-    h('div', { class: 'grade-campos' }, h('label', { class: 'campo largo' }, 'Extrato da conta', conta)),
+    h('div', { class: 'grade-campos' }, h('label', { class: 'campo largo' }, 'Extrato da conta', conta)), avisoConta,
     h('div', { class: 'acoes', style: { marginTop: '10px' } }, botao), progresso, resultado));
 }
 
 /** Diálogo para classificar (ou reclassificar) um movimento. */
+/** Últimas importações de extrato, com "Desfazer" para a que entrou na conta errada. */
+async function telaImportacoes(depois) {
+  let lista = [];
+  try { lista = await api('extratos.listar', {}); } catch (e) { toast(e.message, { tipo: 'erro' }); return; }
+  await dialogo((fechar) => {
+    const corpo = h('div', { class: 'rolagem', style: { maxHeight: '60vh' } });
+    const desenhar = () => limpar(corpo, !lista.length ? h('p', { class: 'vazio' }, 'Nenhuma importação ainda.') : h('table', { class: 'tabela' },
+      h('thead', null, h('tr', null, ['Quando', 'Conta', 'Arquivo', 'Período', 'Linhas novas', ''].map((t) => h('th', null, t)))),
+      h('tbody', null, lista.map((x) => h('tr', { class: x.desfeitoEm ? 'apagada' : '' },
+        h('td', { class: 'num pequeno' }, new Date(x.importadoEm).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }), h('div', { class: 'secundario' }, x.importadoPor)),
+        h('td', null, app.nomeEmpresa(x.empresaId), h('div', { class: 'secundario pequeno' }, contaNome(x.contaBancariaId))),
+        h('td', { class: 'pequeno' }, x.arquivo), h('td', { class: 'num pequeno' }, x.periodoDe ? data(x.periodoDe) + ' a ' + data(x.periodoAte) : ''),
+        h('td', { class: 'num' }, String(x.novas)),
+        h('td', null, x.desfeitoEm ? h('span', { class: 'secundario pequeno' }, 'Desfeita por ' + x.desfeitoPor) : h('button', { class: 'discreto', onclick: async () => {
+          const motivo = await pedirMotivo('Desfazer a importação "' + x.arquivo + '" (' + contaNome(x.contaBancariaId) + ')? Todas as linhas dela saem do sistema, e o que elas lançaram é desfeito. Depois importe o arquivo de novo na conta certa.', 'Desfazer importação', true);
+          if (!motivo) return;
+          try {
+            const r = await api('extratos.desfazerImportacao', { extratoId: x.id, motivo });
+            toast(r.excluidos + ' linhas retiradas.' + (r.falhas.length ? ' ' + r.falhas.length + ' não: ' + r.falhas[0] : ''), { tipo: r.falhas.length ? 'erro' : '', duracao: r.falhas.length ? 12000 : 5000 });
+            lista = await api('extratos.listar', {}); desenhar(); depois();
+          } catch (e) { toast(e.message, { tipo: 'erro' }); }
+        } }, 'Desfazer')))))));
+    desenhar();
+    return [h('h2', null, 'Importações de extrato'),
+      h('p', { class: 'secundario pequeno' }, 'Importou na conta errada? Desfaça aqui e importe o arquivo de novo escolhendo a conta certa.'),
+      corpo, h('div', { class: 'acoes fim' }, h('button', { onclick: () => fechar() }, 'Fechar'))];
+  }, { largo: true });
+}
+
 function classificar(m, depois) {
   const credito = m.valorCentavos > 0;
   return dialogo((fechar) => {
@@ -368,7 +418,7 @@ function classificar(m, depois) {
     });
     return [h('h2', null, (credito ? 'Entrada de ' : 'Saída de ') + reais(Math.abs(m.valorCentavos))),
       h('p', null, data(m.data) + ' · ' + contaNome(m.contaBancariaId)), h('p', { class: 'secundario' }, m.historico + (m.contraparte ? ' · ' + m.contraparte : '')),
-      m.situacao !== 'PENDENTE' ? h('p', { class: 'mensagem aviso' }, 'Hoje está como "' + SITUACAO[m.situacao].nome + '". Ao mudar, o lançamento anterior é cancelado (fica no histórico).') : null,
+      m.situacao !== 'PENDENTE' ? (avisoDesfazer(m) || h('p', { class: 'mensagem aviso' }, 'Hoje está como "' + SITUACAO[m.situacao].nome + '". Ao mudar, o lançamento anterior é cancelado (fica no histórico).')) : null,
       radios, blocoConta, blocoCat, blocoDestino, blocoVenda, blocoRegra, h('label', { class: 'campo' }, 'Observação', obs), erro,
       h('div', { class: 'acoes fim' }, h('button', { onclick: () => fechar(false) }, 'Voltar'), botao)];
   });

@@ -18,7 +18,7 @@ import { telaRelatorios } from './telas-relatorios-extras.js';
 import { ativarPush, situacaoPush } from './push.js';
 
 /** Mostrada no rodapé: confirma que o aparelho está com as telas novas. */
-const VERSAO_TELA = '0.12.0';
+const VERSAO_TELA = '0.12.2';
 
 const raiz = document.getElementById('app');
 
