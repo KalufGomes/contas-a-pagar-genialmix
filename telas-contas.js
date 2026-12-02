@@ -623,7 +623,13 @@ async function formularioConta(modo, { subtitulo }) {
         r = await enviarDados(dados, false);
       } catch (err) {
         if (err.codigo !== 'DUPLICIDADE_POSSIVEL') { erro.textContent = err.message; erro.hidden = false; return; }
-        const seguir = await dialogo((fechar) => [h('h2', null, 'Conta parecida já existe'), h('p', null, err.message),
+        const [inicio, resto] = err.message.split(': ');
+        const itensDup = (resto || '').split(' | ');
+        const ultimo = itensDup.length ? itensDup[itensDup.length - 1].split('. Se não')[0] : '';
+        if (itensDup.length) itensDup[itensDup.length - 1] = ultimo;
+        const seguir = await dialogo((fechar) => [h('h2', null, '⚠️ Possível lançamento em duplicidade'), h('p', null, inicio + ':'),
+          resto ? h('ul', { style: { margin: '0 0 10px 18px' } }, itensDup.map((x) => h('li', null, x))) : null,
+          h('p', { class: 'secundario pequeno' }, 'Se for outra conta (outro mês, outra nota), pode seguir. Se for a mesma, volte e não lance de novo.'),
           h('div', { class: 'acoes fim' }, h('button', { onclick: () => fechar(false) }, 'Voltar e conferir'),
             h('button', { class: 'primario', onclick: () => fechar(true) }, lancar ? 'Lançar mesmo assim' : 'Enviar mesmo assim'))]);
         if (!seguir) return;
@@ -786,6 +792,9 @@ function desenharDetalhe(d, topo, corpo) {
     ultimaDevolucao && ['DEVOLVIDO', 'RECUSADO', 'CANCELADO'].includes(c.status) && ultimaDevolucao.justificativa
       ? h('p', { class: 'mensagem ' + (c.status === 'DEVOLVIDO' ? 'aviso' : 'erro') }, (NOME_EVENTO[ultimaDevolucao.acao] || '') + ' por ' + ultimaDevolucao.usuario + ': ' + ultimaDevolucao.justificativa)
       : null,
+    (d.possiveisDuplicadas || []).length ? h('div', { class: 'mensagem aviso' }, h('b', null, '⚠️ Possível duplicidade: '),
+      'já existe' + (d.possiveisDuplicadas.length > 1 ? 'm contas' : ' conta') + ' deste fornecedor com o mesmo valor. Confira antes de seguir:',
+      h('ul', { style: { margin: '6px 0 0 18px' } }, d.possiveisDuplicadas.map((x) => h('li', null, h('a', { href: '#', onclick: (e) => { e.preventDefault(); abrirDetalhe(x.id); } }, x.texto))))) : null,
     botoesAcao.length ? h('div', { class: 'acoes' }, botoesAcao) : null,
     areaAcao,
     h('section', { class: 'bloco' }, h('h3', null, 'Dados'), h('dl', { class: 'dados' }, linhasDados.map(([k, v]) => [h('dt', null, k), h('dd', null, v)]))),
@@ -856,21 +865,31 @@ function blocoAnexos(d, c, final, recarregar) {
     comprovanteDepois,
     d.anexos.length ? h('div', null, d.anexos.map((a) => h('div', { class: 'anexo' },
       h('div', null, h('div', null, TIPO[a.tipo] + ' · ' + a.nomeArquivo), h('div', { class: 'secundario pequeno' }, a.enviadoPor + ', ' + dataHora(a.enviadoEm))),
-      h('button', { class: 'discreto', onclick: (e) => abrirAnexo(a.id, e.currentTarget) }, 'Abrir')))) : h('p', { class: 'secundario pequeno' }, 'Nenhum anexo.'),
+      h('button', { class: 'ver-anexo', onclick: (e) => abrirAnexo(a.id, e.currentTarget) }, '📄 Ver ' + (TIPO[a.tipo] || 'arquivo').toLowerCase())))) : h('p', { class: 'secundario pequeno' }, 'Nenhum anexo.'),
     podeAnexar && !(c.status === 'PAGO' && comprovanteDepois) ? h('div', null, h('p', { class: 'secundario pequeno', style: { margin: '10px 0 6px' } }, app.tem('FINANCEIRO') ? 'Boleto, nota ou outro documento. O comprovante de pagamento vai na hora de confirmar o pagamento.' : 'Boleto, nota, comprovante ou outro documento. O financeiro vê na hora.'),
       h('div', { class: 'envio-anexo' }, arquivo, tipo, enviar)) : null);
 }
 
-async function abrirAnexo(id, botao) {
+/** Mostra o anexo na própria tela (PDF ou foto), com opção de baixar ou abrir em outra aba. */
+export async function abrirAnexo(id, botao) {
   await comBotao(botao, async () => {
-    try {
-      const a = await api('anexos.baixar', { anexoId: id });
-      const bytes = Uint8Array.from(atob(a.conteudoBase64), (ch) => ch.charCodeAt(0));
-      const url = URL.createObjectURL(new Blob([bytes], { type: a.mime }));
-      const link = h('a', { href: url, download: a.nomeArquivo, target: '_blank', rel: 'noopener' });
-      document.body.append(link); link.click(); link.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
-    } catch (e) { toast(e.message, { tipo: 'erro' }); }
+    let a;
+    try { a = await api('anexos.baixar', { anexoId: id }); } catch (e) { toast(e.message, { tipo: 'erro' }); return; }
+    const bytes = Uint8Array.from(atob(a.conteudoBase64), (ch) => ch.charCodeAt(0));
+    const url = URL.createObjectURL(new Blob([bytes], { type: a.mime }));
+    const baixar = () => { const link = h('a', { href: url, download: a.nomeArquivo }); document.body.append(link); link.click(); link.remove(); };
+    const ehPdf = /pdf/i.test(a.mime) || /\.pdf$/i.test(a.nomeArquivo);
+    const ehImagem = /^image\//i.test(a.mime);
+    const celular = window.matchMedia('(max-width: 760px)').matches;
+    const visual = ehImagem ? h('img', { src: url, alt: a.nomeArquivo, class: 'anexo-visual' })
+      : ehPdf && !celular ? h('iframe', { src: url, title: a.nomeArquivo, class: 'anexo-visual' })
+      : h('p', { class: 'secundario' }, ehPdf ? 'No celular o PDF abre melhor em outra aba: toque em "Abrir em outra aba".' : 'Este tipo de arquivo não tem prévia: use "Baixar".');
+    await dialogo((fechar) => [h('h2', null, a.nomeArquivo), visual,
+      h('div', { class: 'acoes fim' },
+        h('button', { onclick: () => fechar() }, 'Fechar'),
+        h('button', { onclick: baixar }, 'Baixar'),
+        h('button', { class: 'primario', onclick: () => { if (!window.open(url, '_blank')) baixar(); } }, 'Abrir em outra aba'))], { largo: true });
+    setTimeout(() => URL.revokeObjectURL(url), 10 * 60000);
   });
 }
 

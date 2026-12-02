@@ -3,7 +3,7 @@
  * Guarda só os arquivos da tela; respostas do servidor (dados) NUNCA são
  * guardadas no aparelho. Ao publicar uma nova versão, mude VERSAO.
  */
-const VERSAO = 'cap-v16';
+const VERSAO = 'cap-v17';
 const ARQUIVOS = [
   './', 'index.html', 'estilo.css', 'config.js', 'manifest.webmanifest',
   'app.js', 'api.js', 'ui.js', 'telas-contas.js', 'telas-financeiro.js', 'telas-admin.js', 'telas-relatorios.js', 'push.js', 'telas-importacao.js', 'telas-conciliacao.js', 'telas-saldos.js', 'telas-relatorios-extras.js', 'leitores.js',

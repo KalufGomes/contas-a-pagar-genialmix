@@ -328,7 +328,8 @@ async function telaImportacoes(depois) {
   let lista = [];
   try { lista = await api('extratos.listar', {}); } catch (e) { toast(e.message, { tipo: 'erro' }); return; }
   await dialogo((fechar) => {
-    const corpo = h('div', { class: 'rolagem', style: { maxHeight: '60vh' } });
+    const corpo = h('div', { class: 'rolagem', style: { maxHeight: '55vh' } });
+    const andamento = h('div', { class: 'mensagem aviso', hidden: true });
     const desenhar = () => limpar(corpo, !lista.length ? h('p', { class: 'vazio' }, 'Nenhuma importação ainda.') : h('table', { class: 'tabela' },
       h('thead', null, h('tr', null, ['Quando', 'Conta', 'Arquivo', 'Período', 'Linhas novas', ''].map((t) => h('th', null, t)))),
       h('tbody', null, lista.map((x) => h('tr', { class: x.desfeitoEm ? 'apagada' : '' },
@@ -339,16 +340,27 @@ async function telaImportacoes(depois) {
         h('td', null, x.desfeitoEm ? h('span', { class: 'secundario pequeno' }, 'Desfeita por ' + x.desfeitoPor) : h('button', { class: 'discreto', onclick: async () => {
           const motivo = await pedirMotivo('Desfazer a importação "' + x.arquivo + '" (' + contaNome(x.contaBancariaId) + ')? Todas as linhas dela saem do sistema, e o que elas lançaram é desfeito. Depois importe o arquivo de novo na conta certa.', 'Desfazer importação', true);
           if (!motivo) return;
+          // Em partes de 20 linhas, mostrando o andamento; linhas que não dá para tirar são puladas e listadas no fim.
+          let total = 0; const falhas = []; const pular = [];
+          limpar(andamento, 'Retirando linhas…'); andamento.hidden = false;
           try {
-            const r = await api('extratos.desfazerImportacao', { extratoId: x.id, motivo });
-            toast(r.excluidos + ' linhas retiradas.' + (r.falhas.length ? ' ' + r.falhas.length + ' não: ' + r.falhas[0] : ''), { tipo: r.falhas.length ? 'erro' : '', duracao: r.falhas.length ? 12000 : 5000 });
-            lista = await api('extratos.listar', {}); desenhar(); depois();
-          } catch (e) { toast(e.message, { tipo: 'erro' }); }
+            for (let volta = 0; volta < 200; volta++) {
+              const r = await api('extratos.desfazerImportacao', { extratoId: x.id, motivo, limite: 20, pular });
+              total += r.excluidos;
+              r.falhas.forEach((f) => { falhas.push(f); pular.push(f.id); });
+              limpar(andamento, total + ' linhas retiradas' + (r.restantes ? ', faltam ' + r.restantes + '…' : '.'));
+              if (!r.restantes) break;
+            }
+          } catch (e) { falhas.push({ linha: '', mensagem: e.message }); }
+          limpar(andamento, h('b', null, total + ' linhas retiradas.'), falhas.length ? [' ' + falhas.length + ' não puderam sair:',
+            h('ul', { style: { margin: '4px 0 0 18px' } }, falhas.slice(0, 20).map((f) => h('li', null, (f.linha ? f.linha + ': ' : '') + f.mensagem)))] : ' Agora importe o arquivo de novo na conta certa.');
+          andamento.className = 'mensagem ' + (falhas.length ? 'erro' : 'ok');
+          try { lista = await api('extratos.listar', {}); desenhar(); depois(); } catch (e) { /* lista fica como estava */ }
         } }, 'Desfazer')))))));
     desenhar();
     return [h('h2', null, 'Importações de extrato'),
       h('p', { class: 'secundario pequeno' }, 'Importou na conta errada? Desfaça aqui e importe o arquivo de novo escolhendo a conta certa.'),
-      corpo, h('div', { class: 'acoes fim' }, h('button', { onclick: () => fechar() }, 'Fechar'))];
+      andamento, corpo, h('div', { class: 'acoes fim' }, h('button', { onclick: () => fechar() }, 'Fechar'))];
   }, { largo: true });
 }
 
