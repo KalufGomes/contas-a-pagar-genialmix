@@ -11,7 +11,7 @@ import {
   h, limpar, reais, data, hojeIso, toast, dialogo, comBotao, campoValor, opcoes,
   exportarPlanilha, reaisPlanilha, lerPlanilha, lerTextoPdf, fixarFiltros, pedirMotivo,
 } from './ui.js';
-import { opcoesCategorias } from './telas-contas.js';
+import { opcoesCategorias, opcoesFiltroCategoria } from './telas-contas.js';
 import { lerOfx, lerExtratoExcel, lerSoftUp, menosUmMes, lerHolerites, vencimentoDoHolerite, comparavel } from './leitores.js';
 
 const LOTE_EXTRATO = 100;
@@ -75,12 +75,17 @@ async function telaExtratos({ subtitulo }) {
     tipo: h('select', null, opcoes([['CREDITO', 'Só entradas'], ['DEBITO', 'Só saídas']], '', 'Entradas e saídas')),
     de: h('input', { type: 'date' }), ate: h('input', { type: 'date' }),
     busca: h('input', { type: 'search', placeholder: 'Histórico, nome, CPF/CNPJ ou valor' }),
+    categoria: h('select'),
   };
-  const atualizarContas = () => limpar(f.conta, opcoes(app.cad.contasBancarias.filter((c) => c.ativo && (!f.empresa.value || c.empresaId === f.empresa.value))
-    .map((c) => [c.id, c.apelido + ' · final ' + c.contaFinal]), '', 'Todas'));
+  const atualizarContas = () => {
+    limpar(f.conta, opcoes(app.cad.contasBancarias.filter((c) => c.ativo && (!f.empresa.value || c.empresaId === f.empresa.value))
+      .map((c) => [c.id, c.apelido + ' · final ' + c.contaFinal]), '', 'Todas'));
+    const atual = f.categoria.value;
+    limpar(f.categoria, opcoesFiltroCategoria(f.empresa.value, atual));
+  };
   atualizarContas();
   const fixo = fixarFiltros('extratos', f);
-  atualizarContas(); fixo.restaurar(['conta']);
+  atualizarContas(); fixo.restaurar(['conta', 'categoria']);
   const resumo = h('div', { class: 'resumo' });
   const lista = h('div', { class: 'bloco rolagem' });
   let itens = [];
@@ -88,6 +93,7 @@ async function telaExtratos({ subtitulo }) {
   const marcados = new Set();
   const infoSel = h('span', { class: 'num' });
   const barraSel = h('div', { class: 'barra-lote', hidden: true }, infoSel,
+    h('button', { class: 'primario', onclick: () => classificarSelecionados(itens.filter((m) => marcados.has(m.id)), () => { marcados.clear(); carregar(); }) }, 'Classificar selecionados'),
     h('button', { class: 'primario perigo', onclick: () => excluirSelecionados() }, 'Excluir selecionados'),
     h('button', { class: 'discreto', onclick: () => { marcados.clear(); desenhar(); } }, 'Desmarcar'));
   const atualizarSel = () => {
@@ -136,7 +142,7 @@ async function telaExtratos({ subtitulo }) {
     const minha = (carregarSeq.n = (carregarSeq.n || 0) + 1);
     const r = await api('extratos.movimentos', { empresaId: f.empresa.value || undefined, contaBancariaId: f.conta.value || undefined,
       situacao: f.situacao.value || undefined, tipo: f.tipo.value || undefined, de: f.de.value || undefined, ate: f.ate.value || undefined,
-      busca: f.busca.value.trim() || undefined });
+      busca: f.busca.value.trim() || undefined, categoriaId: f.categoria.value || undefined });
     if (minha !== carregarSeq.n) return; // chegou uma busca mais nova
     itens = r.itens;
     [...marcados].forEach((id) => { if (!itens.some((m) => m.id === id)) marcados.delete(id); });
@@ -161,7 +167,7 @@ async function telaExtratos({ subtitulo }) {
         h('td', null, m.historico, m.contraparte && !comparavel(m.historico).includes(comparavel(m.contraparte)) ? h('div', { class: 'secundario pequeno' }, m.contraparte) : null,
           m.observacao ? h('div', { class: 'secundario pequeno' }, m.observacao) : null),
         h('td', { class: 'direita num', style: { color: m.valorCentavos > 0 ? 'var(--st-pago)' : null } }, (m.valorCentavos > 0 ? '+ ' : '− ') + reais(Math.abs(m.valorCentavos))),
-        h('td', null, etiqueta(SITUACAO[m.situacao].nome, SITUACAO[m.situacao].cor), detalheMovimento(m)),
+        h('td', null, etiqueta(SITUACAO[m.situacao].nome, SITUACAO[m.situacao].cor), detalheMovimento(m), fin ? seletorPlataforma(m, carregar) : null),
         h('td', null, fin && podeMudar(m) ? h('button', { class: m.situacao === 'PENDENTE' ? 'primario' : 'discreto', onclick: () => classificar(m, carregar) },
           m.situacao === 'PENDENTE' ? 'Classificar' : 'Mudar') : null,
           fin && (m.situacao === 'DUPLICADO' || m.situacao === 'EXCLUIDO') ? h('button', { class: 'discreto', onclick: (e) => restaurar(m, e.currentTarget) }, 'Restaurar') : null))))));
@@ -182,7 +188,7 @@ async function telaExtratos({ subtitulo }) {
       h('label', { class: 'campo busca' }, 'Buscar', f.busca),
       h('label', { class: 'campo' }, 'Situação', f.situacao), h('label', { class: 'campo' }, 'Tipo', f.tipo),
       h('label', { class: 'campo' }, 'Empresa', f.empresa), h('label', { class: 'campo' }, 'Conta', f.conta),
-      h('label', { class: 'campo' }, 'De', f.de), h('label', { class: 'campo' }, 'Até', f.ate),
+      h('label', { class: 'campo' }, 'De', f.de), h('label', { class: 'campo' }, 'Até', f.ate), h('label', { class: 'campo' }, 'Categoria', f.categoria),
       h('div', { class: 'acoes', style: { alignSelf: 'end' } }, h('button', { class: 'primario', onclick: () => carregar() }, 'Filtrar'),
         h('button', { class: 'discreto', onclick: () => { fixo.limpar(); atualizarContas(); carregar(); } }, 'Limpar filtros'), exportar, regras)),
     resumo, barraSel, lista,
@@ -364,29 +370,99 @@ async function telaImportacoes(depois) {
   }, { largo: true });
 }
 
+/**
+ * Plataforma direto na lista: entrada para classificar vira receita de vendas (1.1) daquela plataforma;
+ * entrada já lançada como receita só troca a plataforma.
+ */
+function seletorPlataforma(m, depois) {
+  const lista = plataformasDa(m.empresaId);
+  const pendente = m.situacao === 'PENDENTE';
+  if (!lista.length || m.valorCentavos <= 0 || !(pendente || (m.situacao === 'LANCADO' && m.receitaId))) return null;
+  const vendas = categoriaPorCodigo(m.empresaId, 'RECEITA', '1.1');
+  if (pendente && !vendas) return null;
+  const sel = h('select', { class: 'seletor-plataforma', 'aria-label': 'Plataforma', title: pendente ? 'Escolha a plataforma: vira receita de vendas' : 'Plataforma da receita' },
+    opcoes(lista.map((p) => [p, p]), m.plataforma || '', pendente ? 'Plataforma ▾' : 'Sem plataforma'));
+  sel.addEventListener('change', async () => {
+    if (!sel.value) return;
+    sel.disabled = true;
+    try {
+      if (pendente) await api('extratos.classificar', { movimentoId: m.id, versao: m.versao, acao: 'RECEITA', categoriaId: vendas.id, plataforma: sel.value });
+      else await api('receitas.editar', { receitaId: m.receitaId, versao: m.receitaVersao, plataforma: sel.value });
+      toast((pendente ? 'Receita de vendas · ' : 'Plataforma: ') + sel.value);
+      depois();
+    } catch (e) { toast(e.message, { tipo: 'erro' }); sel.disabled = false; sel.value = m.plataforma || ''; }
+  });
+  return h('div', { style: { marginTop: '4px' } }, sel);
+}
+
+/** Plataformas de venda (Configurações) — só para empresas da marca Genial Mix. */
+function plataformasDa(empresaId) {
+  const e = app.cad.empresas.find((x) => x.id === empresaId);
+  return e && e.marca === 'genial-mix' ? (app.cad.plataformas || []) : [];
+}
+const categoriaPorCodigo = (empresaId, natureza, codigo) => app.categoriasDaEmpresa(empresaId, natureza).find((c) => c.codigo === codigo);
+
 function classificar(m, depois) {
   const credito = m.valorCentavos > 0;
   return dialogo((fechar) => {
     const opcoesAcao = (credito
       ? [['RECEITA', 'Receita (venda ou outra entrada)'], ['APLICACAO', 'Resgate da aplicação (volta da conta aplicação)'], ['TRANSFERENCIA', 'Transferência de outra conta (do grupo, caixa, PF)'], ['IGNORAR', 'Ignorar (estorno, devolução...)']]
-      : [['CONTA', 'Pagou conta(s) a pagar já lançada(s)'], ['DESPESA', 'Despesa paga (lançar agora)'], ['APLICACAO', 'Aplicação (foi para a conta aplicação)'], ['TRANSFERENCIA', 'Transferência para outra conta (do grupo, caixa, PF)'], ['IGNORAR', 'Ignorar (devolução...)']]);
-    let acao = m.situacao === 'PENDENTE' ? (credito ? 'RECEITA' : (m.sugestoes && m.sugestoes.length ? 'CONTA' : 'DESPESA')) : opcoesAcao[0][0];
+      : [['CONTA', 'Pagou conta(s) a pagar já lançada(s)'], ['FOLHA', 'Folha de pagamento (dar baixa no holerite)'], ['SABADO', 'Pagamento de sábado (folha, fora do holerite)'],
+        ['DESPESA', 'Despesa paga (lançar agora)'], ['APLICACAO', 'Aplicação (foi para a conta aplicação)'], ['TRANSFERENCIA', 'Transferência para outra conta (do grupo, caixa, PF)'], ['IGNORAR', 'Ignorar (devolução...)']]);
+    const temSugestao = (m.sugestoes && m.sugestoes.length) || (m.parecidas && m.parecidas.length);
+    let acao = m.situacao === 'PENDENTE' ? (credito ? 'RECEITA' : (temSugestao ? 'CONTA' : 'DESPESA')) : opcoesAcao[0][0];
     const radios = h('div', { class: 'campo' }, opcoesAcao.map(([v, r]) => h('label', { class: 'check' },
       h('input', { type: 'radio', name: 'acao-mov', value: v, checked: v === acao, onchange: () => { acao = v; mostrar(); } }), r)));
     const cat = h('select', null, opcoesCategorias(m.empresaId, '', credito ? 'RECEITA' : 'DESPESA'));
-    if (credito) { const vendas = app.categoriasDaEmpresa(m.empresaId, 'RECEITA').find((c) => c.codigo === '1.1'); if (vendas) cat.value = vendas.id; }
+    if (credito) { const vendas = categoriaPorCodigo(m.empresaId, 'RECEITA', '1.1'); if (vendas) cat.value = vendas.id; }
+    const listaPlat = plataformasDa(m.empresaId);
+    const plataforma = h('select', null, opcoes(listaPlat.map((p) => [p, p]), m.plataforma || '', 'Não informar'));
+    const blocoPlataforma = listaPlat.length && credito ? h('label', { class: 'campo' }, 'Plataforma', plataforma) : null;
+
+    // Contas a pagar: mesmo valor (marcar várias) ou valor parecido (juros/desconto: a conta fica com o valor pago)
     const marcadas = new Set();
+    let ajustar = null;
     const somaSel = h('p', { class: 'pequeno' });
     const sugestoes = (m.sugestoes || []);
+    const parecidas = (m.parecidas || []);
     const atualizarSoma = () => {
       const soma = sugestoes.filter((c) => marcadas.has(c.id)).reduce((s, c) => s + c.valorCentavos, 0);
       somaSel.textContent = 'Selecionadas: ' + reais(soma) + (soma === -m.valorCentavos ? ' (confere com o extrato)' : ' — o extrato tem ' + reais(-m.valorCentavos));
     };
-    const blocoConta = h('div', { class: 'campo' }, sugestoes.length ? [h('span', null, 'Contas em aberto com esse valor (até 30 dias)'),
-      sugestoes.map((c) => h('label', { class: 'check' }, h('input', { type: 'checkbox', onchange: (e) => { e.target.checked ? marcadas.add(c.id) : marcadas.delete(c.id); atualizarSoma(); } }),
-        h('span', null, h('b', null, c.fornecedorNome), ' · ' + c.rotulo + ' · vence ' + data(c.dataVencimento) + ' · ' + reais(c.valorCentavos), h('div', { class: 'secundario pequeno' }, c.descricao)))),
-      somaSel]
-      : h('p', { class: 'secundario pequeno' }, 'Nenhuma conta em aberto com esse valor. Se for um pagamento ainda não lançado, use "Despesa paga".'));
+    const linhaConta = (c) => h('span', null, h('b', null, c.fornecedorNome), ' · ' + c.rotulo + ' · vence ' + data(c.dataVencimento) + ' · ' + reais(c.valorCentavos), h('div', { class: 'secundario pequeno' }, c.descricao));
+    const blocoConta = h('div', { class: 'campo' },
+      sugestoes.length ? [h('span', null, 'Contas em aberto com esse valor'),
+        sugestoes.map((c) => h('label', { class: 'check' }, h('input', { type: 'checkbox', onchange: (e) => { e.target.checked ? marcadas.add(c.id) : marcadas.delete(c.id); ajustar = null; atualizarSoma(); } }), linhaConta(c))),
+        somaSel] : null,
+      parecidas.length ? [h('span', { style: { marginTop: '8px' } }, 'Valor diferente (pago com juros, multa ou desconto?)'),
+        parecidas.map((c) => h('label', { class: 'check' }, h('input', { type: 'radio', name: 'parecida-' + m.id, onchange: () => { marcadas.clear(); ajustar = c; somaSel.textContent = 'A conta ' + c.rotulo + ' passa de ' + reais(c.valorCentavos) + ' para ' + reais(-m.valorCentavos) + ' (fica no histórico).'; } }), linhaConta(c)))] : null,
+      !sugestoes.length && !parecidas.length ? h('p', { class: 'secundario pequeno' }, 'Nenhuma conta em aberto com esse valor. Se for um pagamento ainda não lançado, use "Despesa paga".') : null);
+
+    // Folha: holerites em aberto, os do funcionário do Pix primeiro
+    const holeritesSel = new Set();
+    let holerites = null;
+    const somaFolha = h('p', { class: 'pequeno' });
+    const blocoFolha = h('div', { class: 'campo' });
+    const atualizarFolha = () => {
+      const soma = (holerites || []).filter((x) => holeritesSel.has(x.id)).reduce((s, x) => s + x.valorCentavos, 0);
+      const pago = -m.valorCentavos;
+      somaFolha.textContent = 'Marcados: ' + reais(soma) + (soma === pago ? ' (confere com o extrato)' : ' — o extrato tem ' + reais(pago) +
+        (holeritesSel.size === 1 && soma ? '. Se o valor pago for diferente do holerite, ele fica com o valor pago (no histórico).' : ''));
+    };
+    const carregarHolerites = async () => {
+      if (holerites) return;
+      limpar(blocoFolha, h('p', { class: 'secundario pequeno' }, 'Buscando holerites…'));
+      try { holerites = await api('extratos.holeritesAbertos', { movimentoId: m.id }); } catch (e) { limpar(blocoFolha, h('p', { class: 'mensagem erro' }, e.message)); return; }
+      holerites.filter((x) => x.doPix && x.valorCentavos === -m.valorCentavos).slice(0, 1).forEach((x) => holeritesSel.add(x.id));
+      limpar(blocoFolha, !holerites.length ? h('p', { class: 'secundario pequeno' }, 'Nenhum holerite em aberto desta empresa (até 45 dias). Importe os holerites em Contas a pagar → Importar holerites.') : [
+        h('span', null, 'Holerites em aberto (o do funcionário do Pix aparece primeiro)'),
+        h('div', { class: 'rolagem', style: { maxHeight: '220px' } }, holerites.map((x) => h('label', { class: 'check' },
+          h('input', { type: 'checkbox', checked: holeritesSel.has(x.id), onchange: (e) => { e.target.checked ? holeritesSel.add(x.id) : holeritesSel.delete(x.id); atualizarFolha(); } }),
+          h('span', null, h('b', null, x.funcionario), x.doPix ? ' ✓' : '', ' · ' + x.descricao + ' · ' + reais(x.valorCentavos), h('div', { class: 'secundario pequeno' }, x.rotulo + ' · vence ' + data(x.dataVencimento)))))),
+        somaFolha]);
+      atualizarFolha();
+    };
+
     const blocoCat = h('label', { class: 'campo' }, 'Categoria', cat);
     const outras = app.cad.contasBancarias.filter((c) => c.ativo && c.id !== m.contaBancariaId && c.tipo !== 'APLICACAO');
     const destino = h('select', null, opcoes(outras.map((c) => [c.id, app.nomeEmpresa(c.empresaId) + ' · ' + c.apelido]), '', 'Conta fora do sistema (só marcar)'));
@@ -399,24 +475,39 @@ function classificar(m, depois) {
     const aplicarOutros = h('input', { type: 'checkbox', checked: true });
     const blocoRegra = h('div', { class: 'campo' }, h('label', { class: 'check' }, sempre, 'Sempre classificar assim quando o extrato tiver o texto:'), textoRegra,
       h('label', { class: 'check pequeno' }, aplicarOutros, 'Aplicar também aos outros "para classificar" iguais'));
-    const obs = h('input', { maxlength: 300, placeholder: 'Opcional' });
+    // A observação que já estava no movimento continua (dá para editar aqui).
+    const obs = h('input', { maxlength: 300, placeholder: 'Opcional', value: m.observacao || '' });
     const erro = h('p', { class: 'mensagem erro', hidden: true });
+    const folhaSabado = categoriaPorCodigo(m.empresaId, 'DESPESA', '3.18') || categoriaPorCodigo(m.empresaId, 'DESPESA', '4.1');
     const mostrar = () => {
       blocoConta.hidden = acao !== 'CONTA';
-      blocoCat.hidden = !['DESPESA', 'RECEITA'].includes(acao);
+      blocoFolha.hidden = acao !== 'FOLHA';
+      if (acao === 'FOLHA') carregarHolerites();
+      if (acao === 'SABADO' && folhaSabado) cat.value = folhaSabado.id;
+      blocoCat.hidden = !['DESPESA', 'RECEITA', 'SABADO'].includes(acao);
+      if (blocoPlataforma) blocoPlataforma.hidden = acao !== 'RECEITA';
       blocoDestino.hidden = acao !== 'TRANSFERENCIA';
       if (blocoVenda) blocoVenda.hidden = acao !== 'RECEITA';
-      blocoRegra.hidden = acao === 'CONTA';
+      blocoRegra.hidden = acao === 'CONTA' || acao === 'FOLHA';
     };
     mostrar();
     const botao = h('button', { class: 'primario' }, 'Salvar');
     botao.onclick = () => comBotao(botao, async () => {
       erro.hidden = true;
-      const dados = { movimentoId: m.id, versao: m.versao, acao, observacao: obs.value.trim() || undefined };
-      if (acao === 'CONTA') dados.contaIds = [...marcadas];
-      if (['DESPESA', 'RECEITA'].includes(acao)) dados.categoriaId = cat.value;
+      const real = acao === 'FOLHA' ? 'CONTA' : acao === 'SABADO' ? 'DESPESA' : acao;
+      const dados = { movimentoId: m.id, versao: m.versao, acao: real, observacao: obs.value.trim() || (acao === 'SABADO' ? 'Pagamento de sábado' : '') };
+      if (acao === 'CONTA') {
+        if (ajustar) { dados.contaIds = [ajustar.id]; dados.ajustarValor = true; } else dados.contaIds = [...marcadas];
+      }
+      if (acao === 'FOLHA') {
+        dados.contaIds = [...holeritesSel];
+        if (!dados.contaIds.length) { erro.textContent = 'Marque o(s) holerite(s) deste pagamento.'; erro.hidden = false; return; }
+        if (dados.contaIds.length === 1) dados.ajustarValor = true;
+      }
+      if (['DESPESA', 'RECEITA', 'SABADO'].includes(acao)) dados.categoriaId = cat.value;
+      if (acao === 'RECEITA' && blocoPlataforma && plataforma.value) dados.plataforma = plataforma.value;
       if (acao === 'TRANSFERENCIA' && destino.value) dados.contaDestinoId = destino.value;
-      if (sempre.checked && acao !== 'CONTA') dados.regra = { texto: textoRegra.value.trim(), aplicarAosPendentes: aplicarOutros.checked };
+      if (sempre.checked && real !== 'CONTA') dados.regra = { texto: textoRegra.value.trim(), aplicarAosPendentes: aplicarOutros.checked };
       try {
         const r = await api('extratos.classificar', dados);
         let avisoVenda = '';
@@ -431,8 +522,82 @@ function classificar(m, depois) {
     return [h('h2', null, (credito ? 'Entrada de ' : 'Saída de ') + reais(Math.abs(m.valorCentavos))),
       h('p', null, data(m.data) + ' · ' + contaNome(m.contaBancariaId)), h('p', { class: 'secundario' }, m.historico + (m.contraparte ? ' · ' + m.contraparte : '')),
       m.situacao !== 'PENDENTE' ? (avisoDesfazer(m) || h('p', { class: 'mensagem aviso' }, 'Hoje está como "' + SITUACAO[m.situacao].nome + '". Ao mudar, o lançamento anterior é cancelado (fica no histórico).')) : null,
-      radios, blocoConta, blocoCat, blocoDestino, blocoVenda, blocoRegra, h('label', { class: 'campo' }, 'Observação', obs), erro,
+      radios, blocoConta, blocoFolha, blocoCat, blocoPlataforma, blocoDestino, blocoVenda, blocoRegra, h('label', { class: 'campo' }, 'Observação', obs), erro,
       h('div', { class: 'acoes fim' }, h('button', { onclick: () => fechar(false) }, 'Voltar'), botao)];
+  });
+}
+
+/** Mesma classificação para vários movimentos selecionados (em partes de 15). */
+async function classificarSelecionados(lista, depois) {
+  const empresas = [...new Set(lista.map((m) => m.empresaId))];
+  if (empresas.length > 1) { toast('Selecione movimentos de uma empresa só (as categorias mudam de uma para outra).', { tipo: 'erro', duracao: 8000 }); return; }
+  const empresaId = empresas[0];
+  const creditos = lista.filter((m) => m.valorCentavos > 0).length;
+  if (creditos && creditos !== lista.length) { toast('Selecione só entradas ou só saídas.', { tipo: 'erro', duracao: 8000 }); return; }
+  const credito = creditos > 0;
+  await dialogo((fechar) => {
+    const opcoesAcao = credito
+      ? [['RECEITA', 'Receita'], ['TRANSFERENCIA', 'Transferência de outra conta'], ['APLICACAO', 'Resgate da aplicação'], ['IGNORAR', 'Ignorar']]
+      : [['DESPESA', 'Despesa paga'], ['SABADO', 'Pagamento de sábado (folha)'], ['TRANSFERENCIA', 'Transferência para outra conta'], ['APLICACAO', 'Aplicação'], ['IGNORAR', 'Ignorar']];
+    let acao = opcoesAcao[0][0];
+    const cat = h('select', null, opcoesCategorias(empresaId, '', credito ? 'RECEITA' : 'DESPESA'));
+    if (credito) { const v = categoriaPorCodigo(empresaId, 'RECEITA', '1.1'); if (v) cat.value = v.id; }
+    const listaPlat = plataformasDa(empresaId);
+    const plataforma = h('select', null, opcoes(listaPlat.map((p) => [p, p]), '', 'Não informar'));
+    const blocoPlat = listaPlat.length && credito ? h('label', { class: 'campo' }, 'Plataforma', plataforma) : null;
+    const blocoCat = h('label', { class: 'campo' }, 'Categoria', cat);
+    const outras = app.cad.contasBancarias.filter((c) => c.ativo && c.tipo !== 'APLICACAO' && !lista.some((m) => m.contaBancariaId === c.id));
+    const destino = h('select', null, opcoes(outras.map((c) => [c.id, app.nomeEmpresa(c.empresaId) + ' · ' + c.apelido]), '', 'Conta fora do sistema (só marcar)'));
+    const blocoDestino = h('label', { class: 'campo' }, 'Outra conta', destino);
+    const obs = h('input', { maxlength: 300, placeholder: 'Opcional: só substitui a observação de quem não tem' });
+    const andamento = h('div', { class: 'mensagem aviso', hidden: true });
+    const folhaSabado = categoriaPorCodigo(empresaId, 'DESPESA', '3.18') || categoriaPorCodigo(empresaId, 'DESPESA', '4.1');
+    const mostrar = () => {
+      blocoCat.hidden = !['DESPESA', 'RECEITA', 'SABADO'].includes(acao);
+      if (acao === 'SABADO' && folhaSabado) cat.value = folhaSabado.id;
+      if (blocoPlat) blocoPlat.hidden = acao !== 'RECEITA';
+      blocoDestino.hidden = acao !== 'TRANSFERENCIA';
+    };
+    const radios = h('div', { class: 'campo' }, opcoesAcao.map(([v, r]) => h('label', { class: 'check' },
+      h('input', { type: 'radio', name: 'acao-lote', checked: v === acao, onchange: () => { acao = v; mostrar(); } }), r)));
+    mostrar();
+    const botao = h('button', { class: 'primario' }, 'Classificar ' + lista.length);
+    botao.onclick = () => comBotao(botao, async () => {
+      const real = acao === 'SABADO' ? 'DESPESA' : acao;
+      const base = { acao: real };
+      if (['DESPESA', 'RECEITA', 'SABADO'].includes(acao)) base.categoriaId = cat.value;
+      if (acao === 'RECEITA' && blocoPlat && plataforma.value) base.plataforma = plataforma.value;
+      if (acao === 'TRANSFERENCIA' && destino.value) base.contaDestinoId = destino.value;
+      let feitos = 0; const falhas = [];
+      andamento.hidden = false;
+      for (let i = 0; i < lista.length; i += 15) {
+        const parte = lista.slice(i, i + 15);
+        limpar(andamento, 'Classificando ' + Math.min(i + 15, lista.length) + ' de ' + lista.length + '…');
+        const dados = Object.assign({ movimentoIds: parte.map((m) => m.id) }, base);
+        // Observação: só muda se ela digitou algo; quem já tinha mantém a sua.
+        const comObs = obs.value.trim();
+        try {
+          if (comObs) {
+            const semNota = parte.filter((m) => !m.observacao).map((m) => m.id);
+            const comNota = parte.filter((m) => m.observacao).map((m) => m.id);
+            if (semNota.length) { const r = await api('extratos.classificarLote', Object.assign({}, dados, { movimentoIds: semNota, observacao: comObs })); feitos += r.classificados; falhas.push(...r.falhas); }
+            if (comNota.length) { const r = await api('extratos.classificarLote', Object.assign({}, dados, { movimentoIds: comNota })); feitos += r.classificados; falhas.push(...r.falhas); }
+          } else {
+            const r = await api('extratos.classificarLote', dados); feitos += r.classificados; falhas.push(...r.falhas);
+          }
+        } catch (e) { falhas.push({ linha: '', mensagem: e.message }); break; }
+      }
+      if (!falhas.length) { fechar(true); toast(feitos + ' movimentos classificados.'); depois(); return; }
+      andamento.className = 'mensagem erro';
+      limpar(andamento, h('b', null, feitos + ' classificados, ' + falhas.length + ' não:'),
+        h('ul', { style: { margin: '4px 0 0 18px' } }, falhas.slice(0, 15).map((f) => h('li', null, (f.linha ? f.linha + ': ' : '') + f.mensagem))));
+      depois();
+    });
+    const total = lista.reduce((s, m) => s + m.valorCentavos, 0);
+    return [h('h2', null, 'Classificar ' + lista.length + ' movimentos · ' + reais(Math.abs(total))),
+      h('p', { class: 'secundario pequeno' }, app.nomeEmpresa(empresaId) + ' · ' + (credito ? 'entradas' : 'saídas') + '. Para dar baixa em contas a pagar ou holerites, classifique um a um.'),
+      radios, blocoCat, blocoPlat, blocoDestino, h('label', { class: 'campo' }, 'Observação', obs), andamento,
+      h('div', { class: 'acoes fim' }, h('button', { onclick: () => fechar(false) }, 'Fechar'), botao)];
   });
 }
 

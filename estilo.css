@@ -455,3 +455,15 @@ tr.vencida td:first-child { color: #B42318; font-weight: 600; }
 .tabela-conciliacao td.alerta { color: #9A6B00; font-weight: 600; }
 .tiles { margin-bottom: 12px; }
 .tabela td.num { white-space: nowrap; }
+/* 0.12.1 — ver anexo na tela */
+dialog.largo { width: min(980px, calc(100% - 24px)); }
+.anexo-visual { width: 100%; height: min(72vh, 900px); border: 1px solid var(--linha); border-radius: 8px; background: #fff; }
+img.anexo-visual { height: auto; max-height: 72vh; object-fit: contain; }
+button.ver-anexo { white-space: nowrap; font-weight: 600; }
+/* 0.13 */
+.seletor-plataforma { font-size: 12.5px; padding: 3px 6px; min-height: 0; height: auto; width: auto; max-width: 170px; }
+.bloco-tecido { border: 1px dashed var(--ouro, #c9a227); border-radius: 10px; padding: 10px 12px; margin: 4px 0; }
+.bloco-tecido legend { font-weight: 700; padding: 0 6px; }
+.resultado-tecido { font-weight: 600; margin: 6px 0 0; font-variant-numeric: tabular-nums; }
+/* Botões da barra de filtros numa linha própria, embaixo dos campos (não empurram os campos) */
+.filtros > .acoes { grid-column: 1 / -1; flex-direction: row; flex-wrap: wrap; justify-content: flex-start; align-self: end; }

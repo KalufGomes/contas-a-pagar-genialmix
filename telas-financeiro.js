@@ -22,19 +22,21 @@ export async function telaReceitas({ subtitulo }) {
     busca: h('input', { type: 'search', placeholder: 'Descrição, nome de quem pagou ou valor' }),
     valorDe: campoValor({ placeholder: 'mín.' }),
     valorAte: campoValor({ placeholder: 'máx.' }),
+    plataforma: h('select', null, opcoes([['-', 'Sem plataforma']].concat((app.cad.plataformas || []).map((p) => [p, p])), '', 'Todas')),
   };
   const total = h('p', { class: 'resumo' });
   const tabela = h('div', { class: 'bloco rolagem' });
   let ultimas = [];
-  const exportar = h('button', { onclick: () => exportarPlanilha('receitas-' + hojeIso(), ['Data', 'Empresa', 'Conta', 'Categoria', 'Descrição', 'Valor (R$)', 'Situação', 'Lançado por'],
+  const exportar = h('button', { onclick: () => exportarPlanilha('receitas-' + hojeIso(), ['Data', 'Empresa', 'Conta', 'Categoria', 'Plataforma', 'Descrição', 'Valor (R$)', 'Situação', 'Lançado por'],
     ultimas.map((x) => { const cb = app.contaBancaria(x.contaBancariaId); const cat = app.categoria(x.categoriaId);
-      return [data(x.data), app.nomeEmpresa(x.empresaId), cb ? cb.apelido : '', cat ? cat.codigo + ' ' + cat.nome : '', x.descricao, reaisPlanilha(x.valorCentavos), x.status === 'CANCELADA' ? 'Cancelada' : 'Ativa', x.lancadoPor]; })) }, 'Exportar (Excel ou PDF)');
+      return [data(x.data), app.nomeEmpresa(x.empresaId), cb ? cb.apelido : '', cat ? cat.codigo + ' ' + cat.nome : '', x.plataforma || '', x.descricao, reaisPlanilha(x.valorCentavos), x.status === 'CANCELADA' ? 'Cancelada' : 'Ativa', x.lancadoPor]; })) }, 'Exportar (Excel ou PDF)');
   const carregarSeq = {};
   const carregar = async () => {
     const minha = (carregarSeq.n = (carregarSeq.n || 0) + 1);
     const r = await api('receitas.listar', { empresaId: filtro.empresa.value || undefined, de: filtro.de.value || undefined,
       ate: filtro.ate.value || undefined, incluirCanceladas: filtro.canceladas.checked, categoriaId: filtro.categoria.value || undefined,
-      busca: filtro.busca.value.trim() || undefined, valorDe: filtro.valorDe.centavos || undefined, valorAte: filtro.valorAte.centavos || undefined });
+      busca: filtro.busca.value.trim() || undefined, valorDe: filtro.valorDe.centavos || undefined, valorAte: filtro.valorAte.centavos || undefined,
+      plataforma: filtro.plataforma.value || undefined });
     if (minha !== carregarSeq.n) return; // chegou uma busca mais nova
     ultimas = r.itens;
     limpar(total, h('span', null, (r.quantidade || r.itens.length) + ' entradas · total ', h('b', null, reais(r.totalCentavos))));
@@ -46,7 +48,7 @@ export async function telaReceitas({ subtitulo }) {
         const cancelada = x.status === 'CANCELADA';
         return h('tr', { style: cancelada ? { color: 'var(--nevoa)', textDecoration: 'line-through' } : null },
           h('td', { class: 'num' }, data(x.data)), h('td', null, app.nomeEmpresa(x.empresaId)), h('td', null, cb ? cb.apelido : ''),
-          h('td', null, cat ? cat.nome : ''), h('td', null, x.descricao, cancelada ? h('div', { class: 'pequeno', style: { textDecoration: 'none' } }, 'Cancelada: ' + x.motivoCancelamento) : null),
+          h('td', null, cat ? cat.nome : '', x.plataforma ? h('div', { class: 'secundario pequeno' }, x.plataforma) : null), h('td', null, x.descricao, cancelada ? h('div', { class: 'pequeno', style: { textDecoration: 'none' } }, 'Cancelada: ' + x.motivoCancelamento) : null),
           h('td', { class: 'direita num' }, reais(x.valorCentavos)),
           h('td', { style: { whiteSpace: 'nowrap' } }, fin && !cancelada ? h('button', { class: 'discreto', onclick: () => editarReceita(x, carregar) }, 'Editar') : null,
             fin && !cancelada ? h('button', { class: 'discreto', onclick: async (e) => {
@@ -69,6 +71,7 @@ export async function telaReceitas({ subtitulo }) {
     h('div', { class: 'bloco filtros' },
       h('label', { class: 'campo busca' }, 'Buscar', filtro.busca),
       h('label', { class: 'campo' }, 'Empresa', filtro.empresa), h('label', { class: 'campo' }, 'Categoria', filtro.categoria),
+      (app.cad.plataformas || []).length ? h('label', { class: 'campo' }, 'Plataforma', filtro.plataforma) : null,
       h('label', { class: 'campo' }, 'De', filtro.de),
       h('label', { class: 'campo' }, 'Até', filtro.ate),
       h('label', { class: 'campo', style: { maxWidth: '120px' } }, 'Valor de', filtro.valorDe), h('label', { class: 'campo', style: { maxWidth: '120px' } }, 'até', filtro.valorAte),
@@ -85,6 +88,9 @@ function editarReceita(x, depois) {
     const conta = h('select', null, opcoes(app.cad.contasBancarias.filter((c) => c.empresaId === x.empresaId && c.ativo && c.tipo !== 'APLICACAO').map((c) => [c.id, c.apelido]), x.contaBancariaId));
     const dataEl = h('input', { type: 'date', value: x.data, max: hojeIso() });
     const valor = campoValor(); valor.centavos = x.valorCentavos;
+    const emp = app.cad.empresas.find((e) => e.id === x.empresaId);
+    const listaPlat = emp && emp.marca === 'genial-mix' ? (app.cad.plataformas || []) : [];
+    const plataforma = h('select', null, opcoes(listaPlat.map((p) => [p, p]), x.plataforma || '', 'Não informar'));
     const motivo = h('textarea', { maxlength: 500, placeholder: 'Por que está corrigindo (fica no histórico)' });
     const erro = h('p', { class: 'mensagem erro', hidden: true });
     const salvar = h('button', { class: 'primario' }, 'Salvar correção');
@@ -96,14 +102,17 @@ function editarReceita(x, depois) {
       if (conta.value !== x.contaBancariaId) d.contaBancariaId = conta.value;
       if (dataEl.value !== x.data) d.data = dataEl.value;
       if (valor.centavos !== x.valorCentavos) d.valorCentavos = valor.centavos;
+      if (listaPlat.length && plataforma.value && plataforma.value !== (x.plataforma || '')) d.plataforma = plataforma.value;
       if (Object.keys(d).length === 3) { fechar(false); return; }
-      if (d.motivo.length < 5) { erro.textContent = 'Escreva o motivo (ao menos 5 caracteres).'; erro.hidden = false; return; }
+      const soPlataforma = Object.keys(d).length === 4 && d.plataforma;
+      if (!soPlataforma && d.motivo.length < 5) { erro.textContent = 'Escreva o motivo (ao menos 5 caracteres).'; erro.hidden = false; return; }
       try { await api('receitas.editar', d); toast('Entrada corrigida.'); fechar(true); depois(); } catch (e) { erro.textContent = e.message; erro.hidden = false; }
     });
     return [h('h2', null, 'Corrigir entrada'),
       h('p', { class: 'secundario pequeno' }, 'Entradas que vieram do extrato só mudam descrição e categoria. Para tirar uma entrada lançada em duplicidade, use Excluir.'),
       h('div', { class: 'grade-campos' }, h('label', { class: 'campo largo' }, 'Descrição', descricao), h('label', { class: 'campo' }, 'Categoria', categoria),
         h('label', { class: 'campo' }, 'Conta', conta), h('label', { class: 'campo' }, 'Data', dataEl), h('label', { class: 'campo' }, 'Valor (R$)', valor),
+        listaPlat.length ? h('label', { class: 'campo' }, 'Plataforma', plataforma) : null,
         h('label', { class: 'campo largo' }, 'Motivo', motivo)),
       erro, h('div', { class: 'acoes fim' }, h('button', { onclick: () => fechar(false) }, 'Voltar'), salvar)];
   });
@@ -118,15 +127,21 @@ function formReceita(depois) {
     data: h('input', { type: 'date', value: hojeIso(), max: hojeIso() }),
     valor: campoValor(),
     descricao: h('input', { maxlength: 200, placeholder: 'Ex.: vendas do dia, recebimento de cliente' }),
+    plataforma: h('select'),
   };
+  const blocoPlat = h('label', { class: 'campo', hidden: true }, 'Plataforma', f.plataforma);
   f.empresa.addEventListener('change', () => {
+    const e = app.cad.empresas.find((x) => x.id === f.empresa.value);
+    const lista = e && e.marca === 'genial-mix' ? (app.cad.plataformas || []) : [];
+    limpar(f.plataforma, opcoes(lista.map((p) => [p, p]), '', 'Não informar'));
+    blocoPlat.hidden = !lista.length;
     limpar(f.conta, opcoes(app.cad.contasBancarias.filter((c) => c.empresaId === f.empresa.value && c.ativo && c.tipo !== 'APLICACAO').map((c) => [c.id, c.apelido]), '', 'Escolha'));
     limpar(f.categoria, opcoes(app.categoriasDaEmpresa(f.empresa.value, 'RECEITA').map((c) => [c.id, c.codigo + ' ' + c.nome]), '', 'Escolha'));
   });
   const erro = h('p', { class: 'mensagem erro', hidden: true });
   const botao = h('button', { class: 'primario', type: 'submit' }, 'Lançar entrada');
   const enviar = async (confirmar) => api('receitas.lancar', { empresaId: f.empresa.value, contaBancariaId: f.conta.value, categoriaId: f.categoria.value,
-    data: f.data.value, valorCentavos: f.valor.centavos, descricao: f.descricao.value.trim(), confirmarDuplicidade: confirmar || undefined });
+    data: f.data.value, valorCentavos: f.valor.centavos, descricao: f.descricao.value.trim(), plataforma: f.plataforma.value || undefined, confirmarDuplicidade: confirmar || undefined });
   return h('form', { class: 'bloco', onsubmit: (e) => {
     e.preventDefault(); erro.hidden = true;
     return comBotao(botao, async () => {
@@ -145,7 +160,7 @@ function formReceita(depois) {
   h('div', { class: 'grade-campos' },
     h('label', { class: 'campo' }, 'Empresa', f.empresa), h('label', { class: 'campo' }, 'Conta bancária', f.conta),
     h('label', { class: 'campo' }, 'Categoria', f.categoria), h('label', { class: 'campo' }, 'Data no extrato', f.data),
-    h('label', { class: 'campo' }, 'Valor (R$)', f.valor), h('label', { class: 'campo' }, 'Descrição', f.descricao)),
+    h('label', { class: 'campo' }, 'Valor (R$)', f.valor), h('label', { class: 'campo' }, 'Descrição', f.descricao), blocoPlat),
   erro, h('div', { class: 'acoes fim', style: { marginTop: '14px' } }, botao));
 }
 

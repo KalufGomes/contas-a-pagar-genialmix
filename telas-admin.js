@@ -325,6 +325,7 @@ export async function telaConfiguracoes({ subtitulo }) {
     if (item.valor === 'true') return 'Sim';
     if (item.valor === 'false') return 'Não';
     if (item.chave === 'MARCA_PADRAO') return (CONFIG.MARCAS[item.valor] || {}).nome || item.valor;
+    if (item.tipo === 'lista') return item.valor.split(';').join(', ');
     return item.valor || '(vazio)';
   };
   return h('div', { class: 'bloco' }, h('table', { class: 'tabela' }, h('tbody', null, lista.map((item) => h('tr', null,
@@ -335,7 +336,8 @@ export async function telaConfiguracoes({ subtitulo }) {
 function alterarConfig(item) {
   return dialogo((fechar) => {
     let campo;
-    if (item.valor === 'true' || item.valor === 'false') campo = h('select', null, opcoes([['true', 'Sim'], ['false', 'Não']], item.valor));
+    if (item.tipo === 'lista') { campo = h('textarea', { rows: 10 }); campo.value = item.valor.split(';').join('\n'); }
+    else if (item.valor === 'true' || item.valor === 'false') campo = h('select', null, opcoes([['true', 'Sim'], ['false', 'Não']], item.valor));
     else if (item.chave === 'MARCA_PADRAO') campo = h('select', null, opcoes(Object.entries(CONFIG.MARCAS).map(([k, m]) => [k, m.nome]), item.valor));
     else if (/^\d+$/.test(item.valor)) campo = h('input', { type: 'number', value: item.valor });
     else campo = h('input', { value: item.valor, maxlength: 120 });
@@ -346,7 +348,11 @@ function alterarConfig(item) {
       let valor = campo.value;
       if (item.valor === 'true' || item.valor === 'false') valor = valor === 'true';
       else if (campo.type === 'number') valor = Number(valor);
-      try { await api('admin.config.definir', { chave: item.chave, valor, motivo: motivo.value.trim() }); fechar(true); toast('Configuração alterada.'); app.recarregar(); } catch (err) { erroEm(erro)(err); }
+      try {
+        await api('admin.config.definir', { chave: item.chave, valor, motivo: motivo.value.trim() }); fechar(true); toast('Configuração alterada.');
+        if (item.tipo === 'lista') await app.recarregarCadastros();
+        app.recarregar();
+      } catch (err) { erroEm(erro)(err); }
     });
     return [h('h2', null, item.descricao), h('label', { class: 'campo' }, 'Valor', campo), h('label', { class: 'campo' }, 'Motivo', motivo), erro,
       h('div', { class: 'acoes fim' }, h('button', { onclick: () => fechar(false) }, 'Voltar'), botao)];

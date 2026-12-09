@@ -43,17 +43,28 @@ export async function api(acao, dados = {}, opcoes = {}) {
   const corpo = { acao, dados, idem: opcoes.idem || novaChave() };
   if (sessao.token) corpo.token = sessao.token;
   let resposta;
-  for (let tentativa = 0; tentativa < 2; tentativa++) {
+  // O Google às vezes recusa uma chamada sem nem rodar o sistema (aparece como "Falha · 0 s" nas Execuções).
+  // Tenta até 4 vezes, esperando 1, 2 e 4 s, com a MESMA chave idem: uma gravação nunca entra em dobro.
+  const esperas = [1000, 2000, 4000];
+  let semRede = false;
+  for (let tentativa = 0; ; tentativa++) {
     try {
       const r = await fetch(CONFIG.API_URL, {
         method: 'POST', redirect: 'follow', cache: 'no-store',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: JSON.stringify(corpo),
       });
+      semRede = false;
       resposta = await r.json();
       break;
     } catch (e) {
-      if (tentativa === 1) throw new ErroApi('SEM_CONEXAO', 'Sem conexão com o servidor. Confira a internet e tente de novo.');
+      semRede = typeof navigator !== 'undefined' && navigator.onLine === false;
+      if (tentativa >= esperas.length) {
+        throw new ErroApi('SEM_CONEXAO', semRede
+          ? 'Este aparelho está sem internet. Confira a conexão e tente de novo.'
+          : 'O servidor do Google não respondeu agora. Tente de novo em instantes (o que você enviou não foi gravado em dobro).');
+      }
+      await new Promise((ok) => setTimeout(ok, esperas[tentativa] + Math.random() * 400));
     }
   }
   // Sistema ocupado (outra pessoa gravando um lote): espera e tenta de novo, com a MESMA chave idem (não grava duas vezes).

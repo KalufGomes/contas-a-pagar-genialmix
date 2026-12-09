@@ -18,7 +18,7 @@ import { telaRelatorios } from './telas-relatorios-extras.js';
 import { ativarPush, situacaoPush } from './push.js';
 
 /** Mostrada no rodapé: confirma que o aparelho está com as telas novas. */
-const VERSAO_TELA = '0.12.3';
+const VERSAO_TELA = '0.13.0';
 
 const raiz = document.getElementById('app');
 
@@ -457,8 +457,16 @@ async function iniciar() {
   mostrarConvitePush();
   verificarAvisos();
   pararAvisos();
-  timerAvisos = setInterval(verificarAvisos, CONFIG.INTERVALO_AVISOS_SEG * 1000);
+  // Consulta de avisos: no mínimo a cada 2 minutos, e só com a aba visível (os avisos também chegam pela notificação).
+  timerAvisos = setInterval(() => { if (!document.hidden) verificarAvisos(); }, Math.max(120, CONFIG.INTERVALO_AVISOS_SEG || 0) * 1000);
 }
+
+// Voltou para a aba depois de um tempo fora: confere os avisos na hora.
+let saiuEm = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { saiuEm = Date.now(); return; }
+  if (sessao.token && timerAvisos && Date.now() - saiuEm > 60000) verificarAvisos();
+});
 
 window.addEventListener('hashchange', rotear);
 if ('serviceWorker' in navigator) {

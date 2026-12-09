@@ -289,7 +289,9 @@ export async function telaTodas({ subtitulo }) {
     busca: h('input', { type: 'search', placeholder: 'Nº, documento, observação ou valor' }),
     valorDe: campoValor({ placeholder: 'de' }), valorAte: campoValor({ placeholder: 'até' }),
     pagDe: h('input', { type: 'date' }), pagAte: h('input', { type: 'date' }),
+    categoria: h('select', null, opcoesFiltroCategoria('', '')),
   };
+  f.empresa.addEventListener('change', () => { const atual = f.categoria.value; limpar(f.categoria, opcoesFiltroCategoria(f.empresa.value, atual)); });
   const resumo = h('div', { class: 'resumo' });
   const lista = h('div');
   const fin = app.tem('FINANCEIRO');
@@ -338,7 +340,7 @@ export async function telaTodas({ subtitulo }) {
       fornecedor: f.fornecedor.value.trim() || undefined, descricao: f.descricao.value.trim() || undefined,
       busca: f.busca.value.trim() || undefined, pagina, porPagina: 50,
       valorDe: f.valorDe.centavos || undefined, valorAte: f.valorAte.centavos || undefined,
-      pagamentoDe: f.pagDe.value || undefined, pagamentoAte: f.pagAte.value || undefined,
+      pagamentoDe: f.pagDe.value || undefined, pagamentoAte: f.pagAte.value || undefined, categoriaId: f.categoria.value || undefined,
     });
     if (minha !== consulta) return; // chegou uma busca mais nova
     itens = novaBusca ? r.itens : itens.concat(r.itens);
@@ -404,6 +406,7 @@ export async function telaTodas({ subtitulo }) {
       h('label', { class: 'campo' }, 'Valor até', f.valorAte),
       h('label', { class: 'campo' }, 'Pago de', f.pagDe),
       h('label', { class: 'campo' }, 'Pago até', f.pagAte),
+      h('label', { class: 'campo' }, 'Categoria', f.categoria),
       h('label', { class: 'check' }, soVencidas, 'Só vencidas'),
       h('div', { class: 'acoes', style: { alignSelf: 'end' } }, filtrar, limparFiltros, exportar)),
     resumo, faltaSubir, lista, h('div', { class: 'acoes' }, mais), barra,
@@ -423,6 +426,71 @@ export function opcoesCategorias(empresaId, selecionada, natureza = 'DESPESA') {
     if (!doGrupo.length) return;
     out.push(h('optgroup', { label: doGrupo[0].codigo.split('.')[0] + '. ' + g.nome },
       doGrupo.map((c) => h('option', { value: c.id, selected: c.id === selecionada }, c.codigo + ' ' + c.nome))));
+  });
+  return out;
+}
+/**
+ * Tecido comprado (matéria-prima, sempre branco): aparece quando a categoria é MP - Malha ou MP - Oxford.
+ * Malha em kg → metros = kg × 1000 ÷ (largura × gramatura); Oxford já em metros.
+ */
+const TECIDO_LARGURA = 1.85;
+const TECIDO_GRAMATURA = 120;
+export function tipoTecidoDaCategoria(categoriaId) {
+  const c = categoriaId ? app.categoria(categoriaId) : null;
+  if (!c) return '';
+  if (/malha/i.test(c.nome) && /^mp\b|mat[eé]ria/i.test(c.nome)) return 'MALHA';
+  if (/oxford/i.test(c.nome) && /^mp\b|mat[eé]ria/i.test(c.nome)) return 'OXFORD';
+  return '';
+}
+const numeroBr = (v) => { const n = Number(String(v || '').replace(/\./g, (m, i, t) => (t.includes(',') ? '' : m)).replace(',', '.')); return isFinite(n) && n > 0 ? n : null; };
+const fmtNum = (n, casas = 2) => Number(n).toLocaleString('pt-BR', { minimumFractionDigits: 0, maximumFractionDigits: casas });
+export function blocoTecido(categoriaSelect, atual) {
+  const kg = h('input', { inputmode: 'decimal', placeholder: 'Ex.: 100', value: atual && atual.kg ? fmtNum(atual.kg, 3) : '' });
+  const largura = h('input', { inputmode: 'decimal', value: fmtNum(atual && atual.largura ? atual.largura : TECIDO_LARGURA, 3) });
+  const gramatura = h('input', { inputmode: 'decimal', value: fmtNum(atual && atual.gramatura ? atual.gramatura : TECIDO_GRAMATURA, 1) });
+  const metros = h('input', { inputmode: 'decimal', placeholder: 'Ex.: 600', value: atual && atual.tipo === 'OXFORD' ? fmtNum(atual.metros) : '' });
+  const resultado = h('p', { class: 'resultado-tecido' });
+  const camposMalha = h('div', { class: 'grade-campos' }, h('label', { class: 'campo' }, 'Peso (kg)', kg),
+    h('label', { class: 'campo' }, 'Largura (m)', largura), h('label', { class: 'campo' }, 'Gramatura (g/m²)', gramatura));
+  const camposOxford = h('div', { class: 'grade-campos' }, h('label', { class: 'campo' }, 'Metros comprados', metros));
+  const el = h('fieldset', { class: 'bloco-tecido largo', hidden: true }, h('legend', null, 'Tecido comprado (branco)'), camposMalha, camposOxford, resultado);
+  let tipo = '';
+  const calcular = () => {
+    if (tipo !== 'MALHA') { resultado.textContent = ''; return; }
+    const k = numeroBr(kg.value); const l = numeroBr(largura.value); const g = numeroBr(gramatura.value);
+    resultado.textContent = k && l && g ? '= ' + fmtNum(Math.round((k * 1000) / (l * g) * 100) / 100) + ' metros  (' + fmtNum(k, 3) + ' kg × 1.000 ÷ (' + fmtNum(l, 3) + ' × ' + fmtNum(g, 1) + '))' : 'Digite o peso em kg: o sistema calcula os metros.';
+  };
+  const atualizar = () => {
+    tipo = tipoTecidoDaCategoria(categoriaSelect.value);
+    el.hidden = !tipo;
+    camposMalha.hidden = tipo !== 'MALHA';
+    camposOxford.hidden = tipo !== 'OXFORD';
+    calcular();
+  };
+  [kg, largura, gramatura].forEach((x) => x.addEventListener('input', calcular));
+  categoriaSelect.addEventListener('change', atualizar);
+  atualizar();
+  return {
+    el, atualizar,
+    /** Valor para enviar: undefined = sem tecido; lança erro se faltar dado. */
+    valor() {
+      if (!tipo) return undefined;
+      if (tipo === 'OXFORD') { const m = numeroBr(metros.value); if (!m) throw new Error('Informe os metros de oxford comprados.'); return { tipo, metros: m }; }
+      const k = numeroBr(kg.value); if (!k) throw new Error('Informe o peso da malha em kg.');
+      return { tipo, kg: k, largura: numeroBr(largura.value) || TECIDO_LARGURA, gramatura: numeroBr(gramatura.value) || TECIDO_GRAMATURA };
+    },
+  };
+}
+
+/** Opções de filtro por categoria (despesas e receitas; todas as empresas se nenhuma escolhida). */
+export function opcoesFiltroCategoria(empresaId, selecionada) {
+  const vistas = new Set();
+  const out = [h('option', { value: '' }, 'Todas')];
+  ['DESPESA', 'RECEITA'].forEach((nat) => {
+    const lista = (empresaId ? app.categoriasDaEmpresa(empresaId, nat) : app.cad.categorias.filter((c) => c.ativo && c.natureza === nat))
+      .filter((c) => !vistas.has(c.id) && vistas.add(c.id))
+      .sort((a, b) => a.codigo.localeCompare(b.codigo, 'pt-BR', { numeric: true }));
+    if (lista.length) out.push(h('optgroup', { label: nat === 'DESPESA' ? 'Despesas' : 'Receitas' }, lista.map((c) => h('option', { value: c.id, selected: c.id === selecionada }, c.codigo + ' ' + c.nome))));
   });
   return out;
 }
@@ -504,7 +572,7 @@ async function formularioConta(modo, { subtitulo }) {
     const forn = fornecedores.find((x) => x.nome.toLowerCase() === f.fornecedor.value.trim().toLowerCase());
     if (!forn || !forn.categoriaCodigo) return;
     const cat = app.categoriasDaEmpresa(f.empresa.value, 'DESPESA').find((c) => c.codigo === forn.categoriaCodigo);
-    if (cat) f.categoria.value = cat.id;
+    if (cat) { f.categoria.value = cat.id; f.categoria.dispatchEvent(new Event('change')); }
   });
   const atualizarContas = () => {
     limpar(f.contaBancaria, selectContasBancarias(f.empresa.value, ''));
@@ -578,6 +646,7 @@ async function formularioConta(modo, { subtitulo }) {
   const erro = h('p', { class: 'mensagem erro', hidden: true });
   const enviar = h('button', { class: 'primario', type: 'submit' }, lancar ? 'Lançar conta' : 'Enviar solicitação');
 
+  const tecido = lancar ? blocoTecido(f.categoria) : null;
   const montarDados = () => {
     const d = {
       empresaId: f.empresa.value, fornecedorNome: f.fornecedor.value.trim(), descricao: f.descricao.value.trim(),
@@ -588,7 +657,7 @@ async function formularioConta(modo, { subtitulo }) {
     const forn = fornecedores.find((x) => x.nome.toLowerCase() === d.fornecedorNome.toLowerCase());
     if (forn) d.fornecedorId = forn.id;
     if (lancar) Object.assign(d, { categoriaId: f.categoria.value || undefined, contaBancariaId: f.contaBancaria.value || undefined,
-      dataEmissao: f.emissao.value || undefined, centroCusto: f.centroCusto.value.trim() || undefined });
+      dataEmissao: f.emissao.value || undefined, centroCusto: f.centroCusto.value.trim() || undefined, tecido: tecido.valor() });
     d.urgente = f.urgente.checked;
     if (!lancar && f.dinheiro.checked) {
       if (!f.arquivo.files[0]) throw new Error('Anexe o comprovante do pagamento em dinheiro.');
@@ -655,6 +724,7 @@ async function formularioConta(modo, { subtitulo }) {
     h('label', { class: 'campo' }, 'Nº da nota ou do boleto', h('span', { class: 'dica' }, 'Opcional'), f.documento),
     lancar ? h('label', { class: 'campo' }, 'Emissão', h('span', { class: 'dica' }, 'Opcional'), f.emissao) : null,
     lancar ? h('label', { class: 'campo' }, 'Categoria', f.categoria) : null,
+    tecido ? tecido.el : null,
     h('label', { class: 'campo' }, 'Forma de pagamento', f.forma),
     lancar ? h('label', { class: 'campo' }, 'Pagar pela conta', h('span', { class: 'dica' }, 'Pode escolher depois, ao subir para aprovação.'), f.contaBancaria) : null,
     lancar ? h('label', { class: 'campo' }, 'Centro de custo', h('span', { class: 'dica' }, 'Opcional'), f.centroCusto) : null,
@@ -774,6 +844,8 @@ function desenharDetalhe(d, topo, corpo) {
   const cat = app.categoria(c.categoriaId);
   const linhasDados = [
     ['Descrição', c.descricao], ['Documento', c.documentoNumero], ['Categoria', cat ? cat.codigo + ' ' + cat.nome : ''],
+    ['Tecido comprado', c.tecido ? (c.tecido.tipo === 'MALHA' ? 'Malha branca · ' + fmtNum(c.tecido.kg, 3) + ' kg = ' + fmtNum(c.tecido.metros) + ' m (largura ' + fmtNum(c.tecido.largura, 3) + ' m, ' + fmtNum(c.tecido.gramatura, 1) + ' g/m²)'
+      : 'Oxford branco · ' + fmtNum(c.tecido.metros) + ' m') + (c.tecido.metros ? ' · ' + reais(Math.round(c.valorCentavos / c.tecido.metros)) + '/m' : '') : ''],
     ['Forma de pagamento', FORMAS[c.formaPagamento] || ''], ['Pagar pela conta', cb ? cb.apelido + ' · ' + cb.banco + ' final ' + cb.contaFinal : ''],
     ['Centro de custo', c.centroCusto], ['Emissão', data(c.dataEmissao)], ['Pagamento', data(c.dataPagamento)],
     ['Compensação conferida', data(c.dataCompensacao)], ['Referência bancária', c.referenciaBancaria], ['Observações', c.observacoes],
@@ -1036,6 +1108,9 @@ function formEditar(c, area, recarregar) {
     observacoes: h('textarea', { value: c.observacoes, maxlength: 500 }),
   };
   f.valor.centavos = c.valorCentavos;
+  const catFixa = h('select', { hidden: true }, h('option', { value: c.categoriaId || '' }, ''));
+  catFixa.value = c.categoriaId || '';
+  const tecido = !soObs && tipoTecidoDaCategoria(c.categoriaId) ? blocoTecido(catFixa, c.tecido) : null;
   const motivo = h('textarea', { maxlength: 500 });
   const botao = h('button', { class: 'primario' }, 'Salvar alterações');
   botao.onclick = () => comBotao(botao, async () => {
@@ -1047,6 +1122,7 @@ function formEditar(c, area, recarregar) {
     }
     if (f.observacoes.value.trim() !== (c.observacoes || '')) campos.observacoes = f.observacoes.value.trim();
     try {
+      if (tecido) { const t = tecido.valor(); if (JSON.stringify(t) !== JSON.stringify(c.tecido && { tipo: c.tecido.tipo, ...(c.tecido.tipo === 'OXFORD' ? { metros: c.tecido.metros } : { kg: c.tecido.kg, largura: c.tecido.largura, gramatura: c.tecido.gramatura }) })) campos.tecido = t; }
       await api('contas.editar', { contaId: c.id, versao: c.versao, campos, motivo: motivo.value.trim() || undefined });
       toast('Alterações salvas.');
       recarregar();
@@ -1057,7 +1133,7 @@ function formEditar(c, area, recarregar) {
     h('div', { class: 'grade-campos', style: { marginTop: '12px' } },
       soObs ? null : [h('label', { class: 'campo' }, 'Fornecedor', f.fornecedorNome), h('label', { class: 'campo' }, 'Descrição', f.descricao),
         h('label', { class: 'campo' }, 'Valor (R$)', f.valor), h('label', { class: 'campo' }, 'Vencimento', f.dataVencimento),
-        h('label', { class: 'campo' }, 'Documento', f.documentoNumero)],
+        h('label', { class: 'campo' }, 'Documento', f.documentoNumero), tecido ? tecido.el : null],
       h('label', { class: 'campo largo' }, 'Observações', f.observacoes),
       lancada && !soObs ? h('label', { class: 'campo largo' }, 'Justificativa', h('span', { class: 'dica' }, 'Obrigatória para mudar fornecedor, valor ou vencimento depois do lançamento.'), motivo) : null),
     h('div', { class: 'acoes fim', style: { marginTop: '12px' } }, h('button', { onclick: () => limpar(area) }, 'Fechar'), botao)));
@@ -1077,6 +1153,7 @@ function formCorrigirPaga(c, peloExtrato, area, recarregar) {
   };
   f.observacoes.value = c.observacoes || '';
   f.valor.centavos = c.valorCentavos;
+  const tecido = blocoTecido(f.categoria, c.tecido);
   if (peloExtrato) [f.conta, f.dataPagamento, f.valor].forEach((el) => { el.disabled = true; });
   const motivo = h('textarea', { maxlength: 500, placeholder: 'O que estava errado (fica no histórico)' });
   const botao = h('button', { class: 'primario' }, 'Salvar correção');
@@ -1085,6 +1162,8 @@ function formCorrigirPaga(c, peloExtrato, area, recarregar) {
     ['fornecedorNome', 'descricao', 'documentoNumero'].forEach((k) => { if (f[k].value.trim() !== (c[k] || '')) campos[k] = f[k].value.trim(); });
     if (f.categoria.value !== (c.categoriaId || '')) campos.categoriaId = f.categoria.value;
     if (f.observacoes.value.trim() !== (c.observacoes || '')) campos.observacoes = f.observacoes.value.trim();
+    try { const t = tecido.valor(); if (t || c.tecido) campos.tecido = t || null; } catch (e) { toast(e.message, { tipo: 'erro' }); return; }
+    if (campos.tecido !== undefined && JSON.stringify(campos.tecido) === JSON.stringify(c.tecido && c.tecido.tipo === 'OXFORD' ? { tipo: 'OXFORD', metros: c.tecido.metros } : c.tecido && { tipo: c.tecido.tipo, kg: c.tecido.kg, largura: c.tecido.largura, gramatura: c.tecido.gramatura })) delete campos.tecido;
     if (!peloExtrato) {
       if (f.conta.value !== (c.contaBancariaId || '')) campos.contaBancariaId = f.conta.value;
       if (f.dataPagamento.value !== c.dataPagamento) campos.dataPagamento = f.dataPagamento.value;
@@ -1106,7 +1185,7 @@ function formCorrigirPaga(c, peloExtrato, area, recarregar) {
       h('label', { class: 'campo' }, 'Fornecedor', f.fornecedorNome), h('label', { class: 'campo' }, 'Descrição', f.descricao),
       h('label', { class: 'campo' }, 'Categoria', f.categoria), h('label', { class: 'campo' }, 'Documento', f.documentoNumero),
       h('label', { class: 'campo' }, 'Pago pela conta', f.conta), h('label', { class: 'campo' }, 'Data do pagamento', f.dataPagamento),
-      h('label', { class: 'campo' }, 'Valor pago (R$)', f.valor),
+      h('label', { class: 'campo' }, 'Valor pago (R$)', f.valor), tecido.el,
       h('label', { class: 'campo largo' }, 'Observações', f.observacoes),
       h('label', { class: 'campo largo' }, 'Motivo da correção', motivo)),
     h('div', { class: 'acoes fim', style: { marginTop: '12px' } }, h('button', { onclick: () => limpar(area) }, 'Fechar'), botao)));

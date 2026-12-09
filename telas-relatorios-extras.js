@@ -21,6 +21,7 @@ const RELATORIOS = [
   { id: 'conciliacao', nome: 'Conciliação', perfis: ['FINANCEIRO', 'APROVADOR', 'GESTOR'], monta: relConciliacao },
   { id: 'fornecedores', nome: 'Por fornecedor', perfis: ['FINANCEIRO', 'APROVADOR', 'GESTOR'], monta: relFornecedores },
   { id: 'categorias', nome: 'Por categoria', perfis: ['FINANCEIRO', 'APROVADOR', 'GESTOR'], monta: relCategorias },
+  { id: 'tecidos', nome: 'Compras de tecido', perfis: ['FINANCEIRO', 'APROVADOR', 'GESTOR'], monta: relTecidos },
   { id: 'a-vencer', nome: 'A vencer', perfis: ['FINANCEIRO', 'APROVADOR', 'GESTOR'], monta: relAVencer },
   { id: 'recebimentos', nome: 'Recebimentos', perfis: ['FINANCEIRO', 'APROVADOR', 'GESTOR'], monta: relRecebimentos },
   { id: 'dinheiro', nome: 'Dinheiro dos gerentes', perfis: ['FINANCEIRO', 'APROVADOR', 'GESTOR'], monta: relDinheiro },
@@ -189,6 +190,43 @@ async function relCategorias(subtitulo) {
       { titulo: 'Gastos por categoria', subtitulo: nomeEmpresaOuTodas(v.empresa.value) + ' · ' + periodoTexto(r.de, r.ate), totais: true, paisagem: true });
   };
   const barra = barraFiltros('categorias', { valores: v, rotulos: [h('label', { class: 'campo' }, 'Empresa', v.empresa), h('label', { class: 'campo' }, 'De (mês)', v.de), h('label', { class: 'campo' }, 'Até (mês)', v.ate)] }, gerar, exportar);
+  await gerar();
+  return [barra, saida];
+}
+
+// ---------------------------------------------------------------------------
+// Compras de tecido
+// ---------------------------------------------------------------------------
+
+const fmtN = (n, casas = 2) => (n === null || n === undefined ? '' : Number(n).toLocaleString('pt-BR', { minimumFractionDigits: 0, maximumFractionDigits: casas }));
+const NOME_TECIDO = { MALHA: 'Malha', OXFORD: 'Oxford' };
+
+async function relTecidos(subtitulo) {
+  subtitulo('Tecido branco comprado (lançado nas categorias MP - Malha e MP - Oxford): quilos, metros, valor e custo por metro. Malha em kg é convertida em metros pela largura e gramatura.');
+  const v = { empresa: seletorEmpresa(), de: h('input', { type: 'date', value: somarDias(hojeIso(), -90) }), ate: h('input', { type: 'date', value: hojeIso() }) };
+  const saida = h('div'); let ultimo = null;
+  const gerar = async () => {
+    try { ultimo = await api('relatorios.tecidos', { empresaId: v.empresa.value || undefined, de: v.de.value || undefined, ate: v.ate.value || undefined }); } catch (e) { limpar(saida, h('p', { class: 'mensagem erro' }, e.message)); return; }
+    const r = ultimo;
+    limpar(saida,
+      h('div', { class: 'tiles' }, r.resumo.map((x) => h('div', { class: 'tile' }, h('div', { class: 'tile-rotulo' }, NOME_TECIDO[x.tipo] + ' · ' + x.compras + (x.compras === 1 ? ' compra' : ' compras')),
+        h('div', { class: 'tile-valor num' }, fmtN(x.metros) + ' m'),
+        h('div', { class: 'tile-detalhe' }, (x.kg ? fmtN(x.kg, 3) + ' kg · ' : '') + reais(x.valorCentavos) + (x.custoMetroCentavos ? ' · ' + reais(x.custoMetroCentavos) + '/m' : ''))))),
+      !r.itens.length ? h('div', { class: 'vazio' }, 'Nenhuma compra de tecido no período. Ao lançar uma conta em MP - Malha ou MP - Oxford, aparece o campo do tecido.') : h('div', { class: 'bloco rolagem' }, h('table', { class: 'tabela' },
+        h('thead', null, h('tr', null, ['Data', 'Fornecedor', 'Tecido', 'Kg', 'Largura × gramatura', 'Metros', 'Valor', 'Custo/m'].map((t, i) => h('th', { class: i >= 3 && i !== 4 ? 'direita' : '' }, t)))),
+        h('tbody', null, r.itens.map((x) => h('tr', { class: 'clicavel', onclick: () => abrirDetalhe(x.id) },
+          h('td', { class: 'num' }, data(x.data)), h('td', null, h('b', null, x.fornecedor), h('div', { class: 'secundario pequeno' }, x.rotulo + (x.documento ? ' · nota ' + x.documento : '') + (x.parcelas > 1 ? ' · ' + x.parcelas + ' parcelas' : ''))),
+          h('td', null, NOME_TECIDO[x.tipo]), h('td', { class: 'direita num' }, fmtN(x.kg, 3)), h('td', { class: 'pequeno secundario' }, x.largura ? fmtN(x.largura, 3) + ' m × ' + fmtN(x.gramatura, 1) + ' g/m²' : ''),
+          h('td', { class: 'direita num' }, fmtN(x.metros)), num(x.valorCentavos), h('td', { class: 'direita num' }, x.custoMetroCentavos ? reais(x.custoMetroCentavos) : '')))))));
+  };
+  const exportar = () => {
+    if (!ultimo) return;
+    exportarPlanilha('compras-de-tecido-' + ultimo.de + '-a-' + ultimo.ate, ['Data', 'Fornecedor', 'Conta', 'Nota', 'Tecido', 'Kg', 'Largura (m)', 'Gramatura (g/m²)', 'Metros', 'Valor (R$)', 'Custo por metro (R$)'],
+      ultimo.itens.map((x) => [data(x.data), x.fornecedor, x.rotulo, x.documento, NOME_TECIDO[x.tipo], x.kg === null ? '' : x.kg, x.largura === null ? '' : x.largura, x.gramatura === null ? '' : x.gramatura,
+        x.metros, reaisPlanilha(x.valorCentavos), x.custoMetroCentavos ? reaisPlanilha(x.custoMetroCentavos) : '']),
+      { titulo: 'Compras de tecido', subtitulo: nomeEmpresaOuTodas(v.empresa.value) + ' · ' + periodoTexto(ultimo.de, ultimo.ate) + ' · ' + ultimo.resumo.map((x) => NOME_TECIDO[x.tipo] + ': ' + fmtN(x.metros) + ' m').join(' · '), paisagem: true });
+  };
+  const barra = barraFiltros('tecidos', { valores: v, rotulos: [h('label', { class: 'campo' }, 'Empresa', v.empresa), h('label', { class: 'campo' }, 'Comprado de', v.de), h('label', { class: 'campo' }, 'até', v.ate)] }, gerar, exportar);
   await gerar();
   return [barra, saida];
 }

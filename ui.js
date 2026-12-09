@@ -129,9 +129,9 @@ export function toast(texto, opcoes = {}) {
 }
 
 /** Diálogo modal; `conteudo(fechar)` devolve os elementos. Retorna uma Promise com o valor passado a fechar(). */
-export function dialogo(conteudo) {
+export function dialogo(conteudo, opcoesDialogo = {}) {
   return new Promise((resolve) => {
-    const d = h('dialog');
+    const d = h('dialog', opcoesDialogo.largo ? { class: 'largo' } : null);
     const fechar = (v) => { d.close(); d.remove(); resolve(v); };
     d.append(h('div', { class: 'dialogo' }, conteudo(fechar)));
     d.addEventListener('cancel', (e) => { e.preventDefault(); fechar(undefined); });
