@@ -18,7 +18,7 @@ import { telaRelatorios } from './telas-relatorios-extras.js';
 import { ativarPush, situacaoPush } from './push.js';
 
 /** Mostrada no rodapé: confirma que o aparelho está com as telas novas. */
-const VERSAO_TELA = '0.13.1';
+const VERSAO_TELA = '0.13.2';
 
 const raiz = document.getElementById('app');
 
@@ -100,7 +100,7 @@ function telaLogin(mensagem) {
         sessao.token = r.token; sessao.usuario = r.usuario; sessao.expiraEm = r.expiraEm;
         salvarSessao();
         senha.value = '';
-        await iniciar();
+        await iniciar({ acabouDeEntrar: true });
       } catch (err) {
         erro.className = 'mensagem erro'; erro.textContent = err.message; erro.hidden = false;
       }
@@ -429,12 +429,17 @@ async function abrirListaAvisos(ancora) {
 // Início
 // ---------------------------------------------------------------------------
 
-async function iniciar() {
+async function iniciar(opcoes) {
   if (!carregarSessao()) return telaLogin();
   if (sessao.usuario && sessao.usuario.trocarSenha) return telaTrocarSenha();
+  // Logo depois do login o servidor já mandou o usuário: não precisa perguntar de novo (uma chamada a menos).
+  const acabouDeEntrar = !!(opcoes && opcoes.acabouDeEntrar && sessao.usuario && sessao.usuario.perfis);
   try {
     // As duas leituras vão juntas para o servidor (a entrada fica mais rápida).
-    const [meR, cadR] = await Promise.allSettled([api('auth.me', {}), api('cadastros.listar', {})]);
+    const [meR, cadR] = await Promise.allSettled([
+      acabouDeEntrar ? Promise.resolve({ usuario: sessao.usuario }) : api('auth.me', {}),
+      api('cadastros.listar', {}),
+    ]);
     if (meR.status === 'rejected') throw meR.reason;
     const me = meR.value;
     sessao.usuario = me.usuario; salvarSessao();
